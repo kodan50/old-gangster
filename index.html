@@ -40,6 +40,8 @@ button.card:disabled{opacity:1}
 .hand button.card:disabled{filter:saturate(.5) brightness(.72)}
 button.card:not(:disabled):hover{transform:translateY(-4px)}
 button.card.sel{transform:translateY(-10px);outline:3px solid var(--brass)}
+fieldset{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;justify-content:center;gap:4px 14px}
+legend{float:left;padding:0;margin-right:14px}
 .seat .card{--w:40px}.seat .tower{--w:40px}
 .mine .tower,.mine .card{--w:64px}
 .middle{display:flex;justify-content:center;align-items:flex-end;gap:36px;padding:6px 0;flex:1}
@@ -49,12 +51,23 @@ button.card.sel{transform:translateY(-10px);outline:3px solid var(--brass)}
 .middle>.stack>.card{--w:72px;margin:0 auto}
 #status{text-align:center;font-weight:600;font-size:17px;margin:0;min-height:1.45em;text-wrap:balance}
 #log{list-style:none;margin:0;padding:0;text-align:center;color:var(--muted);font-size:13px;height:4.5em;overflow:hidden}
-.hand{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;padding:12px 0 2px;min-height:104px}
+.hand{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;padding:12px 0 2px;min-height:104px;align-items:flex-start}
+.col{display:flex;flex-direction:column}
+.col .card+.card{margin-top:calc(26px - var(--w)*1.4)}
+.col .card:not(:last-child){align-content:start;padding-top:5px;font-size:calc(var(--w)*.3)}
+.col .card:not(:last-child) i{display:inline}
+.col .card:not(:last-child) small{display:none}
+.col button.card:not(:disabled):hover{transform:translateX(4px)}
+.col button.card.sel{transform:translateX(8px);background:var(--brass)}
 .actions{display:flex;justify-content:center;gap:10px;flex-wrap:wrap}
+details fieldset{justify-content:flex-start;padding:8px 0 4px}
+.replay{display:flex;flex-wrap:wrap;gap:8px}
+#log-step{width:100%}
+#log-view{white-space:pre-wrap;color:var(--ivory)}
 details{color:var(--muted);border-top:1px solid #d6a94a55;padding-top:8px}
 summary{cursor:pointer;color:var(--ivory);font-weight:600}
 @media (max-width:480px){.mine .tower,.mine .card{--w:54px}.hand .card{--w:50px}.hand{min-height:82px}.seat .card,.seat .tower{--w:32px}.seat{padding:6px 2px}.towers{gap:4px}}
-@media (prefers-reduced-motion:no-preference){button.card{transition:transform .12s}.fan .card:last-child{animation:land .25s ease-out}@keyframes land{from{transform:translateY(-14px) rotate(-6deg);opacity:.3}}}
+@media (prefers-reduced-motion:no-preference){.dots span{display:inline-block;animation:dot 1.2s infinite}.dots span:nth-child(2){animation-delay:.2s}.dots span:nth-child(3){animation-delay:.4s}@keyframes dot{0%,60%,100%{opacity:.25;transform:none}30%{opacity:1;transform:translateY(-4px)}}button.card{transition:transform .12s}.fan .card:last-child{animation:land .25s ease-out}@keyframes land{from{transform:translateY(-14px) rotate(-6deg);opacity:.3}}}
 </style>
 </head>
 <body>
@@ -62,8 +75,7 @@ summary{cursor:pointer;color:var(--ivory);font-weight:600}
 <header>
   <h1>Old Gangster</h1>
   <form id="setup">
-    <label for="opps">Opponents</label>
-    <select id="opps"><option>1</option><option>2</option><option selected>3</option></select>
+    <fieldset id="opps"><legend>Opponents</legend></fieldset>
     <label for="decks">Decks</label>
     <select id="decks"><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="?">Mystery (2–4)</option></select>
     <button>Deal new game</button>
@@ -82,15 +94,35 @@ summary{cursor:pointer;color:var(--ivory);font-weight:600}
   <div class="actions" id="actions"></div>
 </section>
 <details>
+  <summary>Options</summary>
+  <fieldset>
+    <legend>Gameplay</legend>
+    <label><input type="checkbox" id="auto-draw"> Draw automatically when hand has under 3 cards</label>
+  </fieldset>
+</details>
+<details id="log-box">
+  <summary>Game log and replay</summary>
+  <p>Shows everyone's cards, including face-down ones.</p>
+  <div class="replay">
+    <select id="log-game" aria-label="Game"></select>
+    <button type="button" id="log-back">Back</button>
+    <button type="button" id="log-next">Next</button>
+    <button type="button" id="log-save">Save log file</button>
+  </div>
+  <input type="range" id="log-step" min="0" value="0" aria-label="Move">
+  <pre id="log-view">No moves recorded yet.</pre>
+</details>
+<details>
   <summary>Rules</summary>
   <p>Put three hand cards face up on your three face-down cards. The lowest card left in hand goes first (3 is lowest), ties going to the dealer's left.</p>
   <p>Play a card equal to or higher than the top of the pile, aces high. Cards of one rank can go together. A 2 plays on anything and you follow it with any card. A 10 plays on anything and kills the pile. So does a fourth card of the same rank in a row on top, even if different players put them there. After a kill you play again.</p>
-  <p>Draw back to three cards while cards remain. You may pick up the pile at any time, and you must if you can't play. You then lead any card.</p>
-  <p>When your hand and the draw pile are gone, pick up your face-up cards and play them as your hand. After that, play your face-down cards blind. A blind card that can't be played goes to your hand with the pile. First out wins and the last one holding cards loses.</p>
+  <p>Draw back to three cards while cards remain. You may pick up the pile on your turn, but not after playing a 2, and you must if you can't play. You then lead any card.</p>
+  <p>If you hold or draw another card of the rank you just played, you can slip it on top before the next player moves. When your hand and the draw pile are gone, pick up your face-up cards and play them as your hand. After that, play your face-down cards blind. A blind card that can't be played goes to your hand with the pile. First out wins and the last one holding cards loses.</p>
 </details>
 </main>
 <script src="engine.js"></script>
 <script src="ai.js"></script>
+<script src="log.js"></script>
 <script src="ui.js"></script>
 </body>
 </html>

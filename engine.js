@@ -22,13 +22,13 @@
 
     const n = opts.names.length;
     const dealer = (opts.dealer || 0) % n;
-    const players = opts.names.map(name => ({ name, hand: [], up: [null, null, null], down: [null, null, null], ready: false, out: false }));
+    const players = opts.names.map(name => ({ name, hand: [], up: [null, null, null], down: [null, null, null], ready: false, out: false, known: [], burnedBy: null }));
     const seats = players.map((_, i) => (dealer + 1 + i) % n);
     for (let k = 0; k < 3; k++) seats.forEach(i => { players[i].down[k] = cards.pop(); });
     for (let round = 0; round < 2; round++)
       seats.forEach(i => { for (let k = 0; k < 3; k++) players[i].hand.push(cards.pop()); });
 
-    return { players, draw: cards, pile: [], dead: 0, dealer, turn: seats[0], phase: 'setup', follow: false, finished: [], loser: null };
+    return { players, draw: cards, pile: [], dead: 0, dealer, turn: seats[0], phase: 'setup', follow: false, by: null, slip: null, finished: [], loser: null };
   }
 
   function need(ok, msg) { if (!ok) throw new Error(msg); }
@@ -75,12 +75,16 @@
     return g.players[p].hand;
   }
 
+  /* Cards everyone has seen go into this player's hand. */
+  function saw(pl, cards) { pl.known = (pl.known || []).concat(cards.map(c => c.id)); }
+
   /* With the hand and draw pile gone, the face-up cards are picked up as a new hand. */
   function collect(g, p) {
     const pl = g.players[p];
     if (pl.hand.length || g.draw.length || !pl.up.some(Boolean)) return false;
     pl.hand = pl.up.filter(Boolean);
     pl.up = [null, null, null];
+    saw(pl, pl.hand);
     return true;
   }
 
@@ -106,12 +110,16 @@
     const pl = g.players[p];
     const rank = cards[0].r;
     g.pile.push(...cards);
+    g.by = p;
     /* Four of a rank on top kills, whether played at once or built up over turns. */
     const kill = rank === 10 || (g.pile.length >= 4 && g.pile.slice(-4).every(c => c.r === rank));
     const wild = !kill && rank === 2;
     if (kill) { g.dead += g.pile.length; g.pile = []; }
     /* After a 2 the draw is optional, unless the hand is empty. */
     if (!wild || !pl.hand.length) refill(g, p);
+    /* A matching card, held or just drawn, may be added before anyone else moves. */
+    const match = kill || wild ? [] : pl.hand.filter(c => c.r === rank);
+    g.slip = match.length ? { p, ids: match.map(c => c.id) } : null;
     const took = collect(g, p);
     g.follow = wild;
     const events = [{ type: 'play', p, cards }];
@@ -146,6 +154,21 @@
     return resolve(g, p, cards);
   }
 
+  /* Out of turn, but only until the next player plays or picks up. */
+  function canSlip(g, p) { return g.phase === 'play' && !!g.slip && g.slip.p === p; }
+  /* Slips every matching card, or only the ones named in `only`. */
+  function slip(g, p, only) {
+    need(canSlip(g, p), 'Too late to slip that card in.');
+    const pl = g.players[p], ids = only || g.slip.ids;
+    need(ids.length && ids.every(id => g.slip.ids.includes(id)), 'That card cannot be slipped in.');
+    const cards = pl.hand.filter(c => ids.includes(c.id));
+    pl.hand = pl.hand.filter(c => !ids.includes(c.id));
+    g.turn = p;
+    const events = resolve(g, p, cards);
+    events[0].type = 'slip';
+    return events;
+  }
+
   /* Turn over one face-down card. If it can't be played, take it and the pile. */
   function flip(g, p, slot) {
     checkTurn(g, p);
@@ -154,22 +177,31 @@
     const card = pl.down[slot];
     need(card, 'There is no card there.');
     pl.down[slot] = null;
+    g.slip = null;
     if (beats(g, card)) return resolve(g, p, [card]);
     pl.hand = g.pile.concat(card);
+    saw(pl, pl.hand);
+    pl.burnedBy = g.by;
     g.pile = [];
     g.follow = false;
     return [{ type: 'miss', p, cards: [card] }];
   }
 
-  /* Allowed any time there is a pile. The same player then leads anything. */
+  /* Allowed on your turn, but not once you've played a 2. The same player then leads anything. */
   function pickUp(g, p) {
     checkTurn(g, p);
     need(g.pile.length, 'There is nothing to pick up.');
-    const count = g.pile.length;
-    g.players[p].hand.push(...g.pile);
+    need(!g.follow, 'Follow your 2 with a card first.');
+    const count = g.pile.length, pl = g.players[p];
+    /* Only a forced pickup is something to hold against the last player. */
+    const forced = !pl.hand.some(c => beats(g, c));
+    if (forced) pl.burnedBy = g.by;
+    g.slip = null;
+    saw(pl, g.pile);
+    pl.hand.push(...g.pile);
     g.pile = [];
     g.follow = false;
-    return [{ type: 'pickup', p, count }];
+    return [{ type: 'pickup', p, count, forced }];
   }
 
   /* The optional draw between a 2 and the card that follows it. */
@@ -181,7 +213,7 @@
     return [{ type: 'draw', p, count: refill(g, p) }];
   }
 
-  const api = { newGame, placeUp, play, flip, pickUp, drawUp, canDraw, source, available, beats, collect };
+  const api = { newGame, placeUp, play, flip, pickUp, drawUp, canDraw, slip, canSlip, source, available, beats, collect };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Towers = api;
 })(this);

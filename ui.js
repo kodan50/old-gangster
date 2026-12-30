@@ -1,0 +1,177 @@
+/* Table UI. Seat 0 is you; every move goes through the engine. */
+(function () {
+  'use strict';
+  const T = window.Towers, AI = window.TowersAI;
+  const $ = id => document.getElementById(id);
+  const SUITS = ['♠', '♥', '♦', '♣'];
+  const rank = r => ({ 11: 'J', 12: 'Q', 13: 'K', 14: 'A' }[r] || String(r));
+  const label = c => rank(c.r) + SUITS[c.s];
+  const NAMES = ['You', 'Vinnie', 'Dot', 'Knuckles'];
+  let S, timer;
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text) e.textContent = text;
+    return e;
+  }
+
+  function face(c, onClick, cls) {
+    const e = el(onClick === undefined ? 'div' : 'button', 'card' + (c.s === 1 || c.s === 2 ? ' red' : '') + (cls ? ' ' + cls : ''));
+    const inner = el('span');
+    inner.append(rank(c.r), el('i', '', SUITS[c.s] + '\uFE0E'));
+    e.append(inner);
+    if (c.r === 2) e.append(el('small', '', 'wild'));
+    if (c.r === 10) e.append(el('small', '', 'kill'));
+    e.setAttribute('aria-label', label(c));
+    if (onClick === null) e.disabled = true;
+    else if (onClick) e.onclick = onClick;
+    return e;
+  }
+  const back = (tag = 'div') => el(tag, 'card back');
+
+  function deal() {
+    const opp = +$('opps').value, choice = $('decks').value;
+    const decks = choice === '?' ? 2 + Math.floor(Math.random() * 3) : +choice;
+    const dealer = S ? (S.g.dealer + 1) % (opp + 1) : opp;
+    const g = T.newGame({ names: NAMES.slice(0, opp + 1), decks, dealer });
+    for (let p = 1; p <= opp; p++) T.placeUp(g, p, AI.chooseUp(g, p));
+    S = { g, sel: [], log: [], mystery: choice === '?', decks, opp, choice };
+    render();
+  }
+
+  function describe(ev) {
+    const g = S.g, you = ev.p === 0, who = g.players[ev.p].name;
+    const v = (a, b) => you ? `You ${a}` : `${who} ${b}`;
+    const cards = ev.cards && ev.cards.map(label).join(' ');
+    switch (ev.type) {
+      case 'play': return v('play', 'plays') + ' ' + cards;
+      case 'kill': return v('kill', 'kills') + ' the pile and ' + (you ? 'go' : 'goes') + ' again';
+      case 'pickup': return v('pick up', 'picks up') + ` ${ev.count} card${ev.count > 1 ? 's' : ''}`;
+      case 'miss': return v('turn over', 'turns over') + ` ${cards}, too low, and ` + (you ? 'take' : 'takes') + ' the pile';
+      case 'draw': return v('draw', 'draws');
+      case 'towers': return v('pick up your', 'picks up their') + ' face-up cards';
+      case 'out': return v('are', 'is') + ' out of cards';
+      case 'over': return v('are', 'is') + ' the last one holding cards';
+    }
+  }
+
+  function apply(events) {
+    events.forEach(ev => S.log.unshift(describe(ev)));
+    S.log.length = Math.min(S.log.length, 3);
+    S.sel = [];
+    render();
+  }
+
+  function act(fn) {
+    try { apply(fn()); }
+    catch (err) { $('status').textContent = err.message; }
+  }
+
+  function toggle(c) {
+    const g = S.g;
+    if (S.sel.includes(c.id)) S.sel = S.sel.filter(id => id !== c.id);
+    else if (g.phase === 'setup') { if (S.sel.length < 3) S.sel.push(c.id); }
+    else {
+      const first = T.available(g, 0).find(x => x.id === S.sel[0]);
+      S.sel = first && first.r === c.r ? S.sel.concat(c.id) : [c.id];
+    }
+    render();
+  }
+
+  function towers(p) {
+    const g = S.g, pl = g.players[p], mine = p === 0;
+    const src = g.phase === 'setup' ? null : T.source(g, p);
+    const myTurn = mine && g.phase === 'play' && g.turn === 0;
+    return [0, 1, 2].map(i => {
+      const t = el('div', 'tower'), d = pl.down[i], u = pl.up[i];
+      if (d) {
+        const flip = myTurn && src === 'down';
+        const b = back(flip ? 'button' : 'div');
+        if (flip) { b.setAttribute('aria-label', `Turn over face-down card ${i + 1}`); b.onclick = () => act(() => T.flip(g, 0, i)); }
+        t.append(b);
+      } else t.append(el('div', 'card empty'));
+      if (u) {
+        t.append(face(u, undefined, 'upc'));
+      }
+      return t;
+    });
+  }
+
+  function button(text, onClick, cls, disabled) {
+    const b = el('button', cls, text);
+    b.type = 'button';
+    b.disabled = !!disabled;
+    b.onclick = onClick;
+    return b;
+  }
+
+  function render() {
+    const g = S.g, me = g.players[0];
+    const playing = g.phase === 'play', myTurn = playing && g.turn === 0;
+
+    $('opps-area').replaceChildren(...g.players.slice(1).map((pl, k) => {
+      const p = k + 1, box = el('div', 'seat' + (playing && g.turn === p ? ' turn' : ''));
+      const t = el('div', 'towers');
+      t.append(...towers(p));
+      const place = g.finished.indexOf(p);
+      box.append(el('div', 'name', pl.name), el('div', 'sub', pl.out ? (place === 0 ? 'Out first: winner' : `Out, place ${place + 1}`) : g.loser === p ? 'Loser' : `${pl.hand.length} in hand`), t);
+      return box;
+    }));
+
+    $('draw').replaceChildren(g.draw.length ? back() : el('div', 'card empty'));
+    $('draw-n').textContent = g.draw.length ? (S.mystery ? 'Draw pile: ? left' : `Draw pile: ${g.draw.length}`) : 'Draw pile gone';
+    $('pile').replaceChildren(...(g.pile.length ? g.pile.slice(-4).map(c => face(c)) : [el('div', 'card empty')]));
+    if (!g.pile.length) $('pile').firstChild.style.marginLeft = '-28px';
+    $('pile-n').textContent = g.pile.length ? `Pile: ${g.pile.length}` : 'Pile is empty';
+
+    $('log').replaceChildren(...S.log.map(t => el('li', '', t)));
+    $('my-towers').replaceChildren(...towers(0));
+
+    const hand = [...me.hand].sort((a, b) => (a.r === 2 || a.r === 10) - (b.r === 2 || b.r === 10) || a.r - b.r);
+    $('hand').replaceChildren(...hand.map(c => {
+      const usable = g.phase === 'setup' || (myTurn && T.beats(g, c));
+      return face(c, usable ? () => toggle(c) : null, S.sel.includes(c.id) ? 'sel' : '');
+    }));
+
+    const actions = [];
+    let status;
+    if (g.phase === 'setup') {
+      status = 'Pick three cards to build on your towers. High cards, 10s and 2s help most.';
+      actions.push(button(`Place cards (${S.sel.length}/3)`, () => {
+        T.placeUp(g, 0, S.sel);
+        S.log = [`${g.turn === 0 ? 'You hold' : g.players[g.turn].name + ' holds'} the lowest card and ${g.turn === 0 ? 'go' : 'goes'} first`];
+        S.sel = [];
+        render();
+      }, 'go', S.sel.length !== 3));
+    } else if (g.phase === 'over') {
+      status = g.loser === 0 ? 'You are left holding cards. You lose this one.' : g.finished[0] === 0 ? 'You got out first. You win!' : `You're safe. ${g.players[g.finished[0]].name} won and ${g.players[g.loser].name} lost.`;
+      actions.push(button('Deal again', deal, 'go'));
+    } else if (myTurn) {
+      const src = T.source(g, 0);
+      if (src === 'down') status = 'Turn over one of your face-down cards.';
+      else if (g.follow) status = 'Wild 2. Follow it with any card.';
+      else if (!T.available(g, 0).some(c => T.beats(g, c))) status = "Nothing you have can beat that. Pick up the pile.";
+      else status = !g.pile.length ? 'Your turn. Lead any card.' : `Your turn. Play ${rank(g.pile[g.pile.length - 1].r)} or higher, or a 2 or 10.`;
+      if (src !== 'down') actions.push(button(S.sel.length > 1 ? `Play ${S.sel.length} cards` : 'Play card', () => act(() => T.play(g, 0, S.sel)), 'go', !S.sel.length));
+      if (T.canDraw(g, 0)) actions.push(button('Draw first', () => act(() => T.drawUp(g, 0))));
+      if (g.pile.length) actions.push(button('Pick up pile', () => act(() => T.pickUp(g, 0))));
+    } else {
+      status = `${g.players[g.turn].name} is thinking…`;
+    }
+    $('status').textContent = status;
+    $('actions').replaceChildren(...actions);
+
+    clearTimeout(timer);
+    if (playing && g.turn !== 0) timer = setTimeout(() => apply(AI.act(g, g.turn)), me.out ? 350 : 1100);
+  }
+
+  $('setup').addEventListener('submit', e => { e.preventDefault(); deal(); });
+
+  window.claude?.hot?.snapshot(() => S);
+  function boot(saved) {
+    if (saved && saved.g) { S = saved; S.g.players.forEach((_, p) => T.collect(S.g, p)); $('opps').value = S.opp; $('decks').value = S.choice; render(); }
+    else deal();
+  }
+  window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data);
+})();

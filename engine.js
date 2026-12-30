@@ -106,7 +106,8 @@
     const pl = g.players[p];
     const rank = cards[0].r;
     g.pile.push(...cards);
-    const kill = rank === 10 || cards.length >= 4;
+    /* Four of a rank on top kills, whether played at once or built up over turns. */
+    const kill = rank === 10 || (g.pile.length >= 4 && g.pile.slice(-4).every(c => c.r === rank));
     const wild = !kill && rank === 2;
     if (kill) { g.dead += g.pile.length; g.pile = []; }
     /* After a 2 the draw is optional, unless the hand is empty. */

@@ -49,6 +49,11 @@ legend{float:left;padding:0;margin-right:14px}
 .fan{display:flex;justify-content:center;padding-left:28px;min-height:101px}
 .fan .card{--w:72px;margin-left:-28px}
 .middle>.stack>.card{--w:72px;margin:0 auto}
+.middle #discard .card{--w:44px;margin:0 auto;filter:brightness(.8)}
+#my-towers[hidden],#hand[hidden]{display:none}
+.shown{display:flex;flex-wrap:wrap;justify-content:center;gap:3px;max-width:250px;margin:8px auto 0}
+.shown .card{--w:28px}
+.shown .card small{display:none}
 #status{text-align:center;font-weight:600;font-size:17px;margin:0;min-height:1.45em;text-wrap:balance}
 #log{list-style:none;margin:0;padding:0;text-align:center;color:var(--muted);font-size:13px;height:4.5em;overflow:hidden}
 .hand{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;padding:12px 0 2px;min-height:104px;align-items:flex-start}
@@ -66,7 +71,7 @@ details fieldset{justify-content:flex-start;padding:8px 0 4px}
 #log-view{white-space:pre-wrap;color:var(--ivory)}
 details{color:var(--muted);border-top:1px solid #d6a94a55;padding-top:8px}
 summary{cursor:pointer;color:var(--ivory);font-weight:600}
-@media (max-width:480px){.mine .tower,.mine .card{--w:54px}.hand .card{--w:50px}.hand{min-height:82px}.seat .card,.seat .tower{--w:32px}.seat{padding:6px 2px}.towers{gap:4px}}
+@media (max-width:480px){.middle{gap:10px}.stack{min-width:88px}.mine .tower,.mine .card{--w:54px}.hand .card{--w:50px}.hand{min-height:82px}.seat .card,.seat .tower{--w:32px}.seat{padding:6px 2px}.towers{gap:4px}}
 @media (prefers-reduced-motion:no-preference){.dots span{display:inline-block;animation:dot 1.2s infinite}.dots span:nth-child(2){animation-delay:.2s}.dots span:nth-child(3){animation-delay:.4s}@keyframes dot{0%,60%,100%{opacity:.25;transform:none}30%{opacity:1;transform:translateY(-4px)}}button.card{transition:transform .12s}.fan .card:last-child{animation:land .25s ease-out}@keyframes land{from{transform:translateY(-14px) rotate(-6deg);opacity:.3}}}
 </style>
 </head>
@@ -76,6 +81,7 @@ summary{cursor:pointer;color:var(--ivory);font-weight:600}
   <h1>Old Gangster</h1>
   <form id="setup">
     <fieldset id="opps"><legend>Opponents</legend></fieldset>
+    <label><input type="checkbox" id="watch"> Spectate</label>
     <label for="decks">Decks</label>
     <select id="decks"><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="?">Mystery (2–4)</option></select>
     <button>Deal new game</button>
@@ -85,10 +91,11 @@ summary{cursor:pointer;color:var(--ivory);font-weight:600}
 <section class="middle" aria-label="Table">
   <div class="stack"><div id="draw"></div><div class="sub" id="draw-n"></div></div>
   <div class="stack"><div class="fan" id="pile"></div><div class="sub" id="pile-n"></div></div>
+  <div class="stack" id="discard-area"><div id="discard"></div><div class="sub">Discard</div></div>
 </section>
 <p id="status" aria-live="polite"></p>
 <ul id="log"></ul>
-<section class="mine" aria-label="Your cards">
+<section class="mine" id="mine" aria-label="Your cards">
   <div class="towers" id="my-towers"></div>
   <div class="hand" id="hand"></div>
   <div class="actions" id="actions"></div>
@@ -97,7 +104,7 @@ summary{cursor:pointer;color:var(--ivory);font-weight:600}
   <summary>Options</summary>
   <fieldset>
     <legend>Gameplay</legend>
-    <label><input type="checkbox" id="auto-draw"> Draw automatically when hand has under 3 cards</label>
+    <label><input type="checkbox" id="auto-draw" checked> Draw automatically when hand has under 3 cards</label>
   </fieldset>
 </details>
 <details id="log-box">

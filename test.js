@@ -18,7 +18,7 @@ g = table([c(3)], [c(11)]);
 assert.throws(() => T.play(g, 0, ['t-0-3']), /too low/);
 T.pickUp(g, 0); assert.equal(g.turn, 0); assert.equal(g.players[0].hand.length, 2);
 g = table([c(10), c(4)], [c(14)], [c(5), c(6)]);
-T.play(g, 0, ['t-0-10']); assert.equal(g.pile.length, 0); assert.equal(g.turn, 0); assert.equal(g.players[0].hand.length, 3);
+T.play(g, 0, ['t-0-10']); assert.equal(g.burned.r, 10, 'the killing card shows on the discard'); assert.equal(g.pile.length, 0); assert.equal(g.turn, 0); assert.equal(g.players[0].hand.length, 3);
 g = table([c(2), c(3)], [c(14)], [c(5), c(6)]);
 T.play(g, 0, ['t-0-2']); assert(T.canDraw(g, 0));
 T.play(g, 0, ['t-0-3']); assert.equal(g.turn, 1, 'any card follows a 2');

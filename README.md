@@ -32,6 +32,8 @@ Pick any one, two or all three.
 
 No computer player looks at face-down or unseen cards.
 
+Tick **Spectate** to watch two or three of them play each other, with their hands showing.
+
 ## Code
 
 | File | What it does |

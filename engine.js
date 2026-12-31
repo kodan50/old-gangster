@@ -114,7 +114,7 @@
     /* Four of a rank on top kills, whether played at once or built up over turns. */
     const kill = rank === 10 || (g.pile.length >= 4 && g.pile.slice(-4).every(c => c.r === rank));
     const wild = !kill && rank === 2;
-    if (kill) { g.dead += g.pile.length; g.pile = []; }
+    if (kill) { g.dead += g.pile.length; g.burned = g.pile[g.pile.length - 1]; g.pile = []; }
     /* After a 2 the draw is optional, unless the hand is empty. */
     if (!wild || !pl.hand.length) refill(g, p);
     /* A matching card, held or just drawn, may be added before anyone else moves. */

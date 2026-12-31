@@ -94,7 +94,7 @@
     const place = i => g.finished.includes(i) ? g.finished.indexOf(i)
       : g.phase === 'over' ? g.players.length - 1 : g.finished.length + held(g.players[i]) / 1000;
     const mine = place(p);
-    return 1 - mine / (g.players.length - 1) + (p !== 0 && mine < place(0) ? 0.5 : 0);
+    return 1 - mine / (g.players.length - 1) + (g.human !== null && p !== 0 && mine < place(0) ? 0.5 : 0);
   }
 
   /* Until then: clear the pile when he can, trap a hand he knows, otherwise play soundly. */

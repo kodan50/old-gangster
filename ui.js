@@ -1,4 +1,4 @@
-/* Table UI. Seat 0 is you; every move goes through the engine. */
+/* Table UI. Seat 0 is you unless you're spectating; every move goes through the engine. */
 (function () {
   'use strict';
   const T = window.Towers, AI = window.TowersAI, LOG = window.TowersLog;
@@ -9,7 +9,9 @@
   const ROSTER = AI.ROSTER, ALL = Object.keys(ROSTER);
   /* Extra time computer players wait while you have a card you could slip in. */
   const SLIP_GRACE = 250;
-  let S, timer, shownPile, slipTimer, slipSeen;
+  let S, timer, shownPile, slipTimer, slipSeen, paused = false;
+  /* Your seat, or -1 when you're only watching. */
+  const seat = () => S.watch ? -1 : 0;
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -35,17 +37,26 @@
   function deal() {
     const picked = [...$('opps').querySelectorAll('input:checked')].map(x => x.value), opp = picked.length;
     const choice = $('decks').value;
-    if (!opp) { $('status').textContent = 'Choose at least one opponent.'; return; }
+    const watch = $('watch').checked;
+    if (opp < (watch ? 2 : 1)) { $('status').textContent = watch ? 'Choose at least two players to watch.' : 'Choose at least one opponent.'; return; }
+    const names = watch ? picked : ['You', ...picked];
     const decks = choice === '?' ? 2 + Math.floor(Math.random() * 3) : +choice;
-    const dealer = S ? (S.g.dealer + 1) % (opp + 1) : opp;
-    const g = T.newGame({ names: ['You', ...picked], decks, dealer });
-    for (let p = 1; p <= opp; p++) T.placeUp(g, p, AI.chooseUp(g, p));
-    S = { g, sel: [], log: [], mystery: choice === '?', decks, picked, choice };
+    const dealer = S ? (S.g.dealer + 1) % names.length : names.length - 1;
+    const g = T.newGame({ names, decks, dealer });
+    /* Knuckles's grudge is against a person; with none at the table he just plays to win. */
+    g.human = watch ? null : 0;
+    names.forEach((_, p) => { if (watch || p) T.placeUp(g, p, AI.chooseUp(g, p)); });
+    S = { g, sel: [], log: [], mystery: choice === '?', decks, picked, choice, watch };
+    paused = false;
+    if (watch) {
+      S.log = [`${g.players[g.turn].name} holds the lowest card and goes first`];
+      LOG.start(g, S.log[0]);
+    }
     render();
   }
 
   function describe(ev) {
-    const g = S.g, you = ev.p === 0, who = g.players[ev.p].name;
+    const g = S.g, you = ev.p === seat(), who = g.players[ev.p].name;
     const v = (a, b) => you ? `You ${a}` : `${who} ${b}`;
     const cards = ev.cards && ev.cards.map(label).join(' ');
     switch (ev.type) {
@@ -80,7 +91,7 @@
 
   /* Gameplay option: take the optional draw after a 2 without being asked. */
   function autoDraw() {
-    return $('auto-draw').checked && T.canDraw(S.g, 0) ? T.drawUp(S.g, 0) : [];
+    return !S.watch && $('auto-draw').checked && T.canDraw(S.g, 0) ? T.drawUp(S.g, 0) : [];
   }
 
   function toggle(c) {
@@ -94,10 +105,13 @@
     render();
   }
 
+  /* Low to high, with the 2s and 10s at the end. */
+  const byRank = cards => [...cards].sort((a, b) => (a.r === 2 || a.r === 10) - (b.r === 2 || b.r === 10) || a.r - b.r);
+
   function towers(p) {
-    const g = S.g, pl = g.players[p], mine = p === 0;
+    const g = S.g, pl = g.players[p], mine = p === seat();
     const src = g.phase === 'setup' ? null : T.source(g, p);
-    const myTurn = mine && g.phase === 'play' && g.turn === 0;
+    const myTurn = mine && g.phase === 'play' && g.turn === p;
     return [0, 1, 2].map(i => {
       const t = el('div', 'tower'), d = pl.down[i], u = pl.up[i];
       if (d) {
@@ -123,15 +137,21 @@
 
   function render() {
     const g = S.g, me = g.players[0];
-    const playing = g.phase === 'play', myTurn = playing && g.turn === 0;
+    const playing = g.phase === 'play', myTurn = playing && g.turn === seat();
 
-    $('opps-area').replaceChildren(...g.players.slice(1).map((pl, k) => {
-      const p = k + 1, box = el('div', 'seat' + (playing && g.turn === p ? ' turn' : ''));
+    $('opps-area').replaceChildren(...g.players.map((pl, p) => {
+      if (p === seat()) return '';
+      const box = el('div', 'seat' + (playing && g.turn === p ? ' turn' : ''));
       const t = el('div', 'towers');
       t.append(...towers(p));
       const place = g.finished.indexOf(p);
       box.title = ROSTER[pl.name].about;
       box.append(el('div', 'name', pl.name), el('div', 'sub', ROSTER[pl.name].level), el('div', 'sub', pl.out ? (place === 0 ? 'Out first: winner' : `Out, place ${place + 1}`) : g.loser === p ? 'Loser' : `${pl.hand.length} in hand`), t);
+      if (S.watch) {
+        const shown = el('div', 'shown');
+        shown.append(...byRank(pl.hand).map(c => face(c)));
+        box.append(shown);
+      }
       return box;
     }));
 
@@ -146,14 +166,19 @@
     }
     $('pile-n').textContent = g.pile.length ? `Pile: ${g.pile.length}` : 'Pile is empty';
 
-    $('log').replaceChildren(...S.log.map(t => el('li', '', t)));
-    $('my-towers').replaceChildren(...towers(0));
+    /* The top card of the last killed pile. Hidden, but keeping its place, until there is one. */
+    $('discard-area').style.visibility = g.burned ? 'visible' : 'hidden';
+    $('discard').replaceChildren(...(g.burned ? [face(g.burned)] : []));
 
-    const hand = [...me.hand].sort((a, b) => (a.r === 2 || a.r === 10) - (b.r === 2 || b.r === 10) || a.r - b.r);
+    $('log').replaceChildren(...S.log.map(t => el('li', '', t)));
+    $('my-towers').hidden = $('hand').hidden = S.watch;
+    $('my-towers').replaceChildren(...(S.watch ? [] : towers(0)));
+
+    const hand = S.watch ? [] : byRank(me.hand);
     /* Cards of one rank share a column. */
     const columns = new Map();
     hand.forEach(c => {
-      const late = T.canSlip(g, 0) && g.slip.ids.includes(c.id);
+      const late = T.canSlip(g, seat()) && g.slip.ids.includes(c.id);
       const usable = late || g.phase === 'setup' || (myTurn && T.beats(g, c));
       if (!columns.has(c.r)) columns.set(c.r, el('div', 'col'));
       columns.get(c.r).append(face(c, usable ? (late ? () => act(() => T.slip(g, 0, [c.id])) : () => toggle(c)) : null, S.sel.includes(c.id) ? 'sel' : ''));
@@ -171,6 +196,9 @@
         S.sel = [];
         render();
       }, 'go', S.sel.length !== 3));
+    } else if (g.phase === 'over' && S.watch) {
+      status = `${g.players[g.finished[0]].name} won and ${g.players[g.loser].name} lost.`;
+      actions.push(button('Deal again', deal, 'go'));
     } else if (g.phase === 'over') {
       status = g.loser === 0 ? 'You are left holding cards. You lose this one.' : g.finished[0] === 0 ? 'You got out first. You win!' : `You're safe. ${g.players[g.finished[0]].name} won and ${g.players[g.loser].name} lost.`;
       actions.push(button('Deal again', deal, 'go'));
@@ -184,14 +212,15 @@
       if (T.canDraw(g, 0)) actions.push(button('Draw first', () => act(() => T.drawUp(g, 0))));
       if (g.pile.length && !g.follow) actions.push(button('Pick up pile', () => act(() => T.pickUp(g, 0))));
     } else {
-      status = `${g.players[g.turn].name} is thinking`;
+      status = paused ? `Paused. ${g.players[g.turn].name} is next.` : `${g.players[g.turn].name} is thinking`;
+      if (S.watch) actions.push(button(paused ? 'Resume' : 'Pause', () => { paused = !paused; slipSeen = undefined; render(); }, 'go'));
     }
-    if (T.canSlip(g, 0)) {
+    if (T.canSlip(g, seat())) {
       const cards = me.hand.filter(c => g.slip.ids.includes(c.id));
       actions.push(button(`Slip in ${cards.map(label).join(' ')}`, () => act(() => T.slip(g, 0)), 'go'));
     }
     $('status').textContent = status;
-    if (playing && !myTurn) {
+    if (playing && !myTurn && !paused) {
       const dots = el('span', 'dots');
       dots.setAttribute('aria-hidden', 'true');
       dots.append(el('span', '', '.'), el('span', '', '.'), el('span', '', '.'));
@@ -203,12 +232,12 @@
     if (g.slip !== slipSeen) {
       slipSeen = g.slip;
       clearTimeout(slipTimer);
-      const chance = g.slip, wait = chance && chance.p !== 0 ? AI.reflex(g.players[chance.p]) : null;
+      const chance = g.slip, wait = chance && !paused && chance.p !== seat() ? AI.reflex(g.players[chance.p]) : null;
       if (wait !== null) slipTimer = setTimeout(() => { if (S.g.slip === chance) apply(T.slip(S.g, chance.p)); }, wait);
     }
 
     clearTimeout(timer);
-    if (playing && g.turn !== 0) timer = setTimeout(() => apply(AI.act(g, g.turn)), me.out ? 350 : T.canSlip(g, 0) ? 1100 + SLIP_GRACE : 1100);
+    if (playing && !paused && g.turn !== seat()) timer = setTimeout(() => apply(AI.act(g, g.turn)), S.watch ? 1100 : me.out ? 350 : T.canSlip(g, 0) ? 1100 + SLIP_GRACE : 1100);
   }
 
   ALL.forEach(name => {
@@ -222,7 +251,7 @@
   });
 
   /* The choice is remembered where the browser allows it. */
-  try { $('auto-draw').checked = localStorage.getItem('oldGangster.autoDraw') === '1'; } catch (e) {}
+  try { $('auto-draw').checked = localStorage.getItem('oldGangster.autoDraw') !== '0'; } catch (e) {}
   $('auto-draw').addEventListener('change', () => {
     try { localStorage.setItem('oldGangster.autoDraw', $('auto-draw').checked ? '1' : '0'); } catch (e) {}
     if (S) apply(autoDraw());
@@ -232,7 +261,7 @@
 
   window.claude?.hot?.snapshot(() => S);
   function boot(saved) {
-    if (saved && saved.g) { S = saved; S.g.players.forEach((_, p) => T.collect(S.g, p)); $('opps').querySelectorAll('input').forEach(x => { x.checked = S.g.players.some(pl => pl.name === x.value); }); $('decks').value = S.choice; render(); }
+    if (saved && saved.g) { S = saved; S.g.players.forEach((_, p) => T.collect(S.g, p)); $('opps').querySelectorAll('input').forEach(x => { x.checked = S.g.players.some(pl => pl.name === x.value); }); $('decks').value = S.choice; $('watch').checked = !!S.watch; render(); }
     else deal();
   }
   window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data);

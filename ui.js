@@ -9,7 +9,48 @@
   const ROSTER = AI.ROSTER, ALL = Object.keys(ROSTER);
   /* Extra time computer players wait while you have a card you could slip in. */
   const SLIP_GRACE = 250;
-  let S, timer, shownPile, slipTimer, slipSeen, paused = false;
+  let S, timer, shownPile, slipTimer, slipSeen, paused = false, inLobby = false, night = null, ending = false;
+  const PER_OPPONENT = 5, NIGHT_KEY = 'oldGangster.night', HISTORY = 8;
+  const leaders = () => {
+    const best = Math.max(...Object.values(night.scores));
+    return Object.keys(night.scores).filter(name => night.scores[name] === best);
+  };
+  /* Someone has to be at the target and alone in front. */
+  const over = () => !!night && leaders().length === 1 && night.scores[leaders()[0]] >= night.target;
+  const targetFor = (players, length) => PER_OPPONENT * (players - 1) * length;
+  let shownLog;
+
+  /* The standings are kept between visits where the browser allows it. */
+  function keep() {
+    try {
+      if (night) localStorage.setItem(NIGHT_KEY, JSON.stringify(night));
+      else localStorage.removeItem(NIGHT_KEY);
+    } catch (e) {}
+  }
+
+  /* One point for every player you finish ahead of. */
+  function score() {
+    const g = S.g, n = g.players.length;
+    S.scored = true;
+    if (!night) return;
+    g.finished.forEach((p, place) => { night.scores[g.players[p].name] += n - 1 - place; });
+    night.played++;
+    keep();
+  }
+
+  function standings() {
+    const table = Object.entries(night.scores).sort((a, b) => b[1] - a[1]);
+    const best = table[0][1], winner = leaders()[0];
+    let title = `First to ${night.target} · ${night.played} game${night.played === 1 ? '' : 's'} played`;
+    if (over()) title = `${winner} ${winner === 'You' ? 'win' : 'wins'} the night!`;
+    else if (best >= night.target) title = `Tied at ${best}. One more game.`;
+    $('night-title').textContent = title;
+    $('scores').replaceChildren(...table.map(([name, points]) => {
+      const row = el('li', night.played && points === best ? 'lead' : '');
+      row.append(el('span', '', name), el('span', '', `${points} point${points === 1 ? '' : 's'}`));
+      return row;
+    }));
+  }
   /* Your seat, or -1 when you're only watching. */
   const seat = () => S.watch ? -1 : 0;
 
@@ -34,20 +75,89 @@
   }
   const back = (tag = 'div') => el(tag, 'card back');
 
+  function shuffled(a) {
+    a = [...a];
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+
+  /* Between games. Nothing moves at the table while this is showing. */
+  function showLobby() {
+    inLobby = true;
+    clearTimeout(timer);
+    clearTimeout(slipTimer);
+    slipSeen = undefined;
+    const g = S && S.g;
+    const playing = !!g && g.phase !== 'over', running = !!night && !over();
+    $('result').textContent = g && g.phase === 'over' ? outcome(g) : '';
+    $('lobby-note').textContent = '';
+    $('standings').hidden = !night;
+    if (night) {
+      standings();
+      /* The table stays as it was for the whole night. */
+      $('opps').querySelectorAll('input').forEach(x => { x.checked = night.picked.includes(x.value); });
+      $('decks').value = night.choice;
+      $('watch').checked = night.watch;
+      $('length').value = night.length;
+    }
+    $('opps').disabled = $('decks').disabled = $('watch').disabled = $('length').disabled = running;
+    targetNote();
+    $('deal').hidden = playing;
+    $('deal').textContent = running ? `Deal game ${night.played + 1}` : night ? 'Start a new night' : 'Start the night';
+    $('resume').hidden = !playing;
+    $('end-night').hidden = !running;
+    $('end-night').textContent = 'End night';
+    ending = false;
+    show();
+  }
+
+  /* What the night will be played to, for the table as it's set now. */
+  function targetNote() {
+    const players = $('opps').querySelectorAll('input:checked').length + ($('watch').checked ? 0 : 1);
+    const target = night && !over() ? night.target : targetFor(players, +$('length').value);
+    $('target-note').textContent = players > 1 ? `First to ${target} points wins the night.` : '';
+  }
+
+  function show() {
+    $('lobby').hidden = !inLobby;
+    $('table').hidden = $('in-game').hidden = inLobby;
+    $('game-n').textContent = night && S ? `Game ${night.played + (S.scored ? 0 : 1)} · first to ${night.target}` : '';
+  }
+
+  function outcome(g) {
+    const won = g.players[g.finished[0]].name, lost = g.players[g.loser].name;
+    if (g.players[0].name !== 'You') return `${won} won and ${lost} lost.`;
+    return g.loser === 0 ? 'You are left holding cards. You lose this one.' : g.finished[0] === 0 ? 'You got out first. You win!' : `You're safe. ${won} won and ${lost} lost.`;
+  }
+
   function deal() {
-    const picked = [...$('opps').querySelectorAll('input:checked')].map(x => x.value), opp = picked.length;
-    const choice = $('decks').value;
-    const watch = $('watch').checked;
-    if (opp < (watch ? 2 : 1)) { $('status').textContent = watch ? 'Choose at least two players to watch.' : 'Choose at least one opponent.'; return; }
-    const names = watch ? picked : ['You', ...picked];
+    const running = !!night && !over();
+    const picked = running ? night.picked : [...$('opps').querySelectorAll('input:checked')].map(x => x.value), opp = picked.length;
+    const choice = running ? night.choice : $('decks').value;
+    const watch = running ? night.watch : $('watch').checked;
+    if (opp < (watch ? 2 : 1)) { $('lobby-note').textContent = watch ? 'Choose at least two players to watch.' : 'Choose at least one opponent.'; return; }
+    /* Shuffling everyone else around you gives every possible order at the table. */
+    if (!running) {
+      const scores = {};
+      (watch ? picked : ['You', ...picked]).forEach(name => { scores[name] = 0; });
+      const length = $('length').value;
+      night = { target: targetFor(Object.keys(scores).length, +length), length, played: 0, picked, choice, watch, scores };
+      keep();
+    }
+    const seats = shuffled(picked);
+    const names = watch ? seats : ['You', ...seats];
     const decks = choice === '?' ? 2 + Math.floor(Math.random() * 3) : +choice;
-    const dealer = S ? (S.g.dealer + 1) % names.length : names.length - 1;
+    /* The deal passes on from whoever had it, wherever they sit now. */
+    const dealer = S ? (names.indexOf(S.g.players[S.g.dealer].name) + 1) % names.length : names.length - 1;
     const g = T.newGame({ names, decks, dealer });
     /* Knuckles's grudge is against a person; with none at the table he just plays to win. */
     g.human = watch ? null : 0;
     names.forEach((_, p) => { if (watch || p) T.placeUp(g, p, AI.chooseUp(g, p)); });
-    S = { g, sel: [], log: [], mystery: choice === '?', decks, picked, choice, watch };
+    S = { g, sel: [], log: [], mystery: choice === '?', decks, picked, choice, watch, night, scored: false };
     paused = false;
+    inLobby = false;
+    slipSeen = undefined;
+    show();
     if (watch) {
       S.log = [`${g.players[g.turn].name} holds the lowest card and goes first`];
       LOG.start(g, S.log[0]);
@@ -75,7 +185,7 @@
   function apply(events) {
     const lines = events.map(describe);
     lines.forEach(line => S.log.unshift(line));
-    S.log.length = Math.min(S.log.length, 3);
+    S.log.length = Math.min(S.log.length, HISTORY);
     S.sel = [];
     if (lines.length) LOG.record(S.g, lines.join('. '));
     render();
@@ -136,7 +246,9 @@
   }
 
   function render() {
+    if (inLobby) return;
     const g = S.g, me = g.players[0];
+    if (g.phase === 'over' && !S.scored) score();
     const playing = g.phase === 'play', myTurn = playing && g.turn === seat();
 
     $('opps-area').replaceChildren(...g.players.map((pl, p) => {
@@ -170,7 +282,9 @@
     $('discard-area').style.visibility = g.burned ? 'visible' : 'hidden';
     $('discard').replaceChildren(...(g.burned ? [face(g.burned)] : []));
 
-    $('log').replaceChildren(...S.log.map(t => el('li', '', t)));
+    /* Pickups stand out, and new moves bring the list back to the top. */
+    $('log').replaceChildren(...S.log.map(t => el('li', /picks? up \d|too low/.test(t) ? 'took' : '', t)));
+    if (S.log.join() !== shownLog) { shownLog = S.log.join(); $('log').scrollTop = 0; }
     $('my-towers').hidden = $('hand').hidden = S.watch;
     $('my-towers').replaceChildren(...(S.watch ? [] : towers(0)));
 
@@ -196,12 +310,9 @@
         S.sel = [];
         render();
       }, 'go', S.sel.length !== 3));
-    } else if (g.phase === 'over' && S.watch) {
-      status = `${g.players[g.finished[0]].name} won and ${g.players[g.loser].name} lost.`;
-      actions.push(button('Deal again', deal, 'go'));
     } else if (g.phase === 'over') {
-      status = g.loser === 0 ? 'You are left holding cards. You lose this one.' : g.finished[0] === 0 ? 'You got out first. You win!' : `You're safe. ${g.players[g.finished[0]].name} won and ${g.players[g.loser].name} lost.`;
-      actions.push(button('Deal again', deal, 'go'));
+      status = outcome(g);
+      actions.push(button(over() ? 'Final standings' : 'Standings', showLobby, 'go'));
     } else if (myTurn) {
       const src = T.source(g, 0);
       if (src === 'down') status = 'Turn over one of your face-down cards.';
@@ -244,9 +355,10 @@
     const lab = el('label'), box = el('input');
     box.type = 'checkbox';
     box.value = name;
-    box.checked = true;
-    lab.title = ROSTER[name].about;
-    lab.append(box, ` ${name} (${ROSTER[name].level.toLowerCase()})`);
+    box.checked = name === 'Vinnie';
+    const who = el('span', '', `${name} (${ROSTER[name].level.toLowerCase()})`);
+    who.append(el('small', '', ROSTER[name].about));
+    lab.append(box, who);
     $('opps').append(lab);
   });
 
@@ -258,11 +370,25 @@
   });
 
   $('setup').addEventListener('submit', e => { e.preventDefault(); deal(); });
+  $('setup').addEventListener('change', targetNote);
+  $('menu').onclick = showLobby;
+  /* Two presses, so a stray tap can't throw the night away. */
+  $('end-night').onclick = () => {
+    if (!ending) { ending = true; $('end-night').textContent = 'Press again to end it'; return; }
+    night = null;
+    S = null;
+    keep();
+    showLobby();
+  };
+  $('resume').onclick = () => { inLobby = false; show(); render(); };
 
   window.claude?.hot?.snapshot(() => S);
   function boot(saved) {
-    if (saved && saved.g) { S = saved; S.g.players.forEach((_, p) => T.collect(S.g, p)); $('opps').querySelectorAll('input').forEach(x => { x.checked = S.g.players.some(pl => pl.name === x.value); }); $('decks').value = S.choice; $('watch').checked = !!S.watch; render(); }
-    else deal();
+    try { night = JSON.parse(localStorage.getItem(NIGHT_KEY)); } catch (e) {}
+    /* A night saved under the old five-game rule has no target, so it starts over. */
+    if (night && !night.target) night = null;
+    if (saved && saved.g) { S = saved; night = S.night && S.night.target ? S.night : null; S.g.players.forEach((_, p) => T.collect(S.g, p)); $('opps').querySelectorAll('input').forEach(x => { x.checked = S.g.players.some(pl => pl.name === x.value); }); $('decks').value = S.choice; $('watch').checked = !!S.watch; show(); render(); }
+    else showLobby();
   }
   window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data);
 })();

@@ -6,6 +6,10 @@ A card game for one player against up to three computer opponents. Also known as
 
 Open `index.html` in a browser. There is nothing to install or build.
 
+## A night
+
+A night is a run of games with the same players. Each game gives one point for every player you finish ahead of. The first to the target wins: 5 points per opponent for a short night, 10 for a long one. Seats are shuffled on every deal. The standings are kept if you reload; a half-played game is not.
+
 ## Rules
 
 - Each player gets three face-down cards and six hand cards, then places three hand cards face up on the face-down ones.
@@ -22,7 +26,7 @@ One to four decks can be shuffled together.
 
 ## Opponents
 
-Pick any one, two or all three.
+Before each game, choose any one, two or all three. It starts with just Vinnie, and seats are shuffled on every deal.
 
 | Name | Level | How they play |
 |---|---|---|
